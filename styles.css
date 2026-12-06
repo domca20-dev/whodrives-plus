@@ -1018,3 +1018,50 @@ a.btn { display: block; text-align: center; text-decoration: none; }
 .photo-acts { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .photo-pick { position: relative; overflow: hidden; cursor: pointer; }
 .photo-pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+
+/* v3.9: WhoDrives Tým – clubs & companies (events, attendance, cars, company refunds) */
+[hidden] { display: none !important; }
+.seg.seg3 { grid-template-columns: repeat(3, 1fr); }
+.seg.seg3 button { font-size: .84rem; padding: 10px 4px 9px; }
+.ev-card { margin-bottom: 10px; padding: 6px 14px 14px; }
+.ev-head { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 8px 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.ev-head .main { flex: 1; min-width: 0; }
+.ev-head .main b { display: block; font-size: 1.02rem; font-weight: 900; line-height: 1.25; }
+.ev-head .main small { display: block; color: var(--muted); font-size: .8rem; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-head .chev { width: 18px; height: 18px; color: var(--muted); flex: none; }
+.ev-date { width: 46px; height: 48px; border-radius: 12px; background: var(--brand-soft); color: var(--brand); display: grid; place-content: center; text-align: center; flex: none; line-height: 1; }
+.ev-date b { font-size: 1.25rem; font-weight: 900; }
+.ev-date small { font-size: .66rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; margin-top: 3px; }
+.ev-stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
+.ev-stats span { padding: 4px 10px 3px; border-radius: 999px; background: var(--chip); font-size: .78rem; font-weight: 800; color: var(--muted); white-space: nowrap; }
+.ev-stats .y { background: var(--pos-soft); color: var(--pos); }
+.ev-stats .n { background: var(--neg-soft); color: var(--neg); }
+.ev-card .preview { margin-top: 10px; }
+.ev-card .sw-row { margin-top: 10px; }
+.ev-card .link-btn { display: block; margin: 12px auto 0; }
+.ev-rsvp .btn[aria-pressed="false"] { opacity: .85; }
+.ev-add { margin: 2px 0 6px; }
+.ev-empty { margin-bottom: 10px; }
+.ev-quick { margin: 8px 0 12px; }
+.att-row { padding-top: 9px; padding-bottom: 9px; }
+.att-row.out .main, .att-row.out .av { opacity: .5; }
+.att-acts { display: flex; gap: 6px; flex: none; }
+.att-b { width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid var(--line-strong); background: var(--surface); color: var(--muted); font-size: .95rem; font-weight: 900; display: grid; place-items: center; padding: 0; cursor: pointer; }
+.att-b.ghost { border-color: transparent; background: none; cursor: default; }
+.att-b.car { filter: grayscale(1); opacity: .55; }
+.att-b.car.on { filter: none; opacity: 1; border-color: var(--accent); background: var(--brand-soft); }
+.att-b.car[disabled] { opacity: .25; cursor: default; }
+.att-b.y.on { background: var(--pos); border-color: var(--pos); color: #fff; }
+.att-b.n.on { background: var(--neg); border-color: var(--neg); color: #fff; }
+#evPlan .btn.block { margin-top: 10px; }
+#evPlan .stops { margin-bottom: 4px; }
+.firm-card { margin-bottom: 12px; }
+.firm-card .eco-bar { margin: 10px 0 0; }
+.fm-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fm-nav b { font-size: 1rem; font-weight: 900; text-transform: capitalize; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.fm-b { width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--chip); color: var(--ink); font-size: 1.3rem; font-weight: 900; line-height: 1; cursor: pointer; }
+.fm-b[disabled] { opacity: .3; cursor: default; }
+.firm-pay { margin-top: 12px; }
+.team-card { margin: 10px 0; border-color: var(--accent); }
+.ev-more { margin-top: 10px; }
+.nowrap { white-space: nowrap; }

@@ -98,3 +98,15 @@ Jedno předplatné pro celou skupinu: zaplatí jeden, výhody mají všichni. Pl
 ## Licence
 
 Všechna práva vyhrazena, viz [LICENSE](LICENSE). Kód je veřejný jen k nahlédnutí. Kopírovat, upravovat nebo provozovat ho jde jen se svolením autora. Appku samotnou smí používat kdokoli.
+
+## WhoDrives Tým – kluby a firmy (pilot, 3.9)
+
+Třetí rozhraní nad stejnými daty: skupina s `settings.org = 'club' | 'firm'` (volba „Pro koho“ při zakládání).
+
+- **Akce / svozy** (`e:<id>`): kam a v kolik má být celý tým. **Docházka** (`a:<id akce><id člena>`): jede / nejede, může vzít auto.
+- **Rozdělení do aut** (`team.js → teamSplit`): řidiči podle bilance km (kdo odřídil nejmíň, jede první), co nejméně aut,
+  spolujezdci tam, kde je nejmenší zajížďka; pořadí a časy vyzvednutí z Mapy.com pozpátku od času srazu.
+  Výsledek jsou běžné naplánované jízdy (`t:`), takže navigace, upozornění i zápis do bilance fungují beze změny.
+- **Firma**: kolegové si nic neplatí; záložka Vyrovnání ukazuje náhrady řidičům (km × `settings.comp`), měsíce, export CSV.
+- Databáze: před nasazením spusť `supabase/team.sql` (wd_push přijme klíče `e:` a `a:`), jinak zápis skončí `bad_key`.
+- Zatím chybí: role (správce vs. člen), platba za tým, opakované akce, cesta zpět pro víc aut naráz.

@@ -31,7 +31,7 @@ const PRICES = { price_month: { amount: 49, interval: 'month', label: 'měsíčn
 
 /* ---------------- in-memory database (mirrors supabase/schema.sql + plus.sql) ---------------- */
 const db = { groups: new Map(), rev: 0 };
-const KEY_RE = /^(settings|(m|pr|r|p|c|t|loc):[a-z0-9]{1,24}|off:[0-9]{4}-[0-9]{2}-[0-9]{2}:[a-z0-9]{1,24})$/;
+const KEY_RE = /^(settings|(m|pr|r|p|c|t|loc|e|a):[a-z0-9]{1,24}|off:[0-9]{4}-[0-9]{2}-[0-9]{2}:[a-z0-9]{1,24})$/;
 const SECRET_RE = /^[A-Za-z0-9_-]{32}$/;
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 class DbError extends Error { constructor(code, message, status = 400) { super(message); this.code = code; this.status = status; } }

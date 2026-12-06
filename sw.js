@@ -1,7 +1,7 @@
 // Offline cache for the app shell. Bump VERSION on every deploy.
-const VERSION = 'wd-plus-v3.8.0';
+const VERSION = 'wd-plus-v3.9.0';
 // Plus shares the domain with the free app: touch only our own caches (prefix wd-plus-).
-const SHELL = ['./', 'index.html', 'styles.css', 'theme.js', 'config.js', 'qr.js', 'maps.js', 'fun.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'logo.svg', 'icon-192.png', 'apple-touch-icon.png'];
+const SHELL = ['./', 'index.html', 'styles.css', 'theme.js', 'config.js', 'qr.js', 'maps.js', 'fun.js', 'team.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'logo.svg', 'icon-192.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

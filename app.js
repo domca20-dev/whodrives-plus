@@ -138,7 +138,11 @@ function cleanDoc(key, d) {
   switch (kind) {
     case 'settings': {
       const r = d.rates || {};
-      return { title: str(d.title, 60) || 'Skupina', kind: str(d.kind, 40), rates: { fuel: n(r.fuel, 0, 50, DEFAULT_RATES.fuel), amort: n(r.amort, 0, 50, DEFAULT_RATES.amort) } };
+      const o = { title: str(d.title, 60) || 'Skupina', kind: str(d.kind, 40), rates: { fuel: n(r.fuel, 0, 50, DEFAULT_RATES.fuel), amort: n(r.amort, 0, 50, DEFAULT_RATES.amort) } };
+      // WhoDrives Tým: a club or a company (team.js); a company pays its drivers `comp` Kč per km, months up to `paid` are settled
+      if (d.org === 'club' || d.org === 'firm') o.org = d.org;
+      if (o.org === 'firm') { o.comp = n(d.comp, 0, 100, 5); if (/^\d{4}-\d{2}$/.test(d.paid || '')) o.paid = d.paid; }
+      return o;
     }
     case 'm': {
       const name = str(d.name, 30);
@@ -191,6 +195,13 @@ function cleanDoc(key, d) {
       return { from: d.from, to: d.to, km: n(d.km, 0, 100000, 0), kc: Math.round(n(d.kc, 0, 1e7, 0)), ts: ts(d.ts) };
     }
     case 'off': case 'c': return { on: !!d.on };
+    case 'e': { // an event of a club / company: where and when everybody has to be; trips = the cars planned for it
+      const title = str(d.title, 40), place = cleanPlace(d.place);
+      if (!title || !place) return null;
+      const ids = l => (Array.isArray(l) ? [...new Set(l.filter(x => ID_RE.test(x)))].slice(0, 12) : []);
+      return { title, place, at: ts(d.at), back: d.back !== false, trips: ids(d.trips), left: ids(d.left), ts: ts(d.ts) };
+    }
+    case 'a': return { s: d.s === 'y' || d.s === 'n' ? d.s : '', car: d.car !== false }; // attendance: key = event id + member id
     case 'loc': { // driver's position during a trip (key = trip id); only shared in encrypted groups
       const p = cleanPlace({ ...d, label: 'Řidič' });
       if (!p || !ID_RE.test(d.by)) return null;
@@ -204,7 +215,7 @@ function cleanDoc(key, d) {
     default: return null;
   }
 }
-const validKey = k => typeof k === 'string' && k.length <= 64 && /^(settings|(m|pr|r|p|c|t|loc):[a-z0-9]{1,24}|off:\d{4}-\d{2}-\d{2}:[a-z0-9]{1,24})$/.test(k);
+const validKey = k => typeof k === 'string' && k.length <= 64 && /^(settings|(m|pr|r|p|c|t|loc|e|a):[a-z0-9]{1,24}|off:\d{4}-\d{2}-\d{2}:[a-z0-9]{1,24})$/.test(k);
 
 /* =====================================================================
    Storage
@@ -402,10 +413,10 @@ function newGroup({ demo = false } = {}) {
   return g;
 }
 
-function createGroup({ title, kind, myName, myCar, profile = {} }) {
+function createGroup({ title, kind, org = '', myName, myCar, profile = {} }) {
   const g = newGroup();
   const ord = Date.now();
-  g.docs.settings = { d: cleanDoc('settings', { title, kind, rates: DEFAULT_RATES }), dirty: true };
+  g.docs.settings = { d: cleanDoc('settings', { title, kind, org, rates: DEFAULT_RATES }), dirty: true };
   const myId = rid();
   const { phone, email, iban, place, seats, photo } = profile; // remembered on this phone; new shared groups are encrypted
   g.docs['m:' + myId] = { d: cleanDoc('m:x', { name: myName, color: PALETTE[0], car: myCar, order: ord, phone, email, iban, place, seats, photo }), dirty: true };
@@ -450,6 +461,7 @@ function createDemo() {
     [['Domů → škola', 22], ['Návrat večer', 25], ['Knihovna', 30]],
     [[1, 'Domů → škola', 22, 'kl', ['kl', 'dom', 'ma', 'lu']], [2, 'Domů → škola', 22, 'kl', ['kl', 'dom', 'lu']], [4, 'Návrat večer', 25, 'dom', ['dom', 'kl', 'ma'], true]],
     []);
+  teamDemo(); // a club and a company (WhoDrives Tým)
   store.current = a.id;
   persist();
 }
@@ -682,7 +694,7 @@ function renderHeader() {
   $('#grpTitle').textContent = s.title;
   const extra = g.demo ? 'ukázka' : (g.secret && sync.state === 'err' ? 'offline' : s.kind);
   $('#grpSub').innerHTML = `${PLUS_ON && isPlus(g) ? '<span class="plus-pill">PLUS</span> ' : ''}${esc(`${nm} ${plural(nm, 'člen', 'členové', 'členů')}${extra ? ' • ' + extra : ''}`)}`;
-  const pc = plan().length;
+  const pc = orgOf(g) === 'firm' ? 0 : plan().length; // in a company nobody owes a colleague anything
   cnt.hidden = !pc; cnt.textContent = pc;
 }
 
@@ -716,7 +728,7 @@ function renderHome() {
   const sorted = [...ms].sort((x, y) => b[y.id] - b[x.id]);
   const eco = ecoStats();
 
-  const me = meId(), g = grp();
+  const me = meId(), g = grp(), org = orgOf(g);
   const whoCard = !me && !g.demo && !meSkipped() ? `
   <section class="card me-card">
     <div class="me-head"><h4>👋 Kdo z vás jsi?</h4><button class="close-x" data-act="me-skip" type="button" aria-label="Teď ne">${icons.x}</button></div>
@@ -767,7 +779,7 @@ function renderHome() {
   ${goingCardHtml()}
   ${pushCardHtml()}
   ${installCardHtml()}
-  ${hero}
+  ${org ? teamHomeHtml() : hero}
   <div class="eco-bar" title="Společný přínos skupiny díky tomu, že nejezdíte víc auty naráz">
     <div class="eco-item"><b>${eco.totalKm.toLocaleString('cs-CZ')} km</b><small>ujeto společně</small></div>
     <div class="eco-item"><b>${eco.savedTrips}×</b><small>auto zůstalo doma</small></div>
@@ -776,20 +788,20 @@ function renderHome() {
   ${monthCardHtml()}
   ${routesHtml()}
 
-  <div class="sec"><span>Kdo dnes může řídit</span><small>Klepni pro změnu</small></div>
+  ${org ? '' : `<div class="sec"><span>Kdo dnes může řídit</span><small>Klepni pro změnu</small></div>
   <div class="chips">${ms.map(m => m.car
     ? `<button class="chip strike ${off.has(m.id) ? 'off' : 'on'}" data-act="avail" data-id="${m.id}" type="button" aria-pressed="${!off.has(m.id)}">${av(m)}<span class="nm">${esc(m.name)}</span></button>`
     : `<span class="chip nocar">${av(m)}<span class="nm">${esc(m.name)}</span><span class="badge">bez auta</span></span>`).join('')}
-  </div>
+  </div>`}
 
-  <div class="sec"><span>Bilance kilometrů</span><small>Bez peněz a hádek</small></div>
+  <div class="sec"><span>Bilance kilometrů</span><small>${org ? 'Podle ní appka vybírá řidiče' : 'Bez peněz a hádek'}</small></div>
   <div class="list">${sorted.map(m => {
     const v = b[m.id];
     const w = Math.abs(v) / max * 50;
     let status = 'Vyrovnané kilometry';
     if (v > 5) status = 'Odřízeno víc, než bylo nutné';
     else if (v < -5 && m.car) status = 'Má co dohánět za volantem';
-    else if (v < -5) status = 'Bez auta → vyrovná přes QR';
+    else if (v < -5) status = org === 'firm' ? 'Vozí se – náklady řidičům platí firma' : 'Bez auta → vyrovná přes QR';
     return `<div class="row${m.id === me ? ' me' : ''}">
       ${av(m)}
       <div class="main">
@@ -799,7 +811,7 @@ function renderHome() {
       </div>
       <div class="val ${v > 0.5 ? 'pos' : v < -0.5 ? 'neg' : ''}">
         ${kmFmt(v)}
-        <small>${v > 0.5 ? 'odřízeno navíc' : v < -0.5 ? (m.car ? 'má odřídit' : 'k vyrovnání') : 'na nule'}</small>
+        <small>${v > 0.5 ? 'odřízeno navíc' : v < -0.5 ? (m.car ? 'má odřídit' : org === 'firm' ? 'svezeno' : 'k vyrovnání') : 'na nule'}</small>
       </div>
     </div>`;
   }).join('')}</div>
@@ -845,6 +857,7 @@ function renderRides() {
 }
 
 function renderSettle() {
+  if (orgOf() === 'firm') return firmSettleHtml();
   const p = plan();
   const report = rides().length ? `<div class="sec"><span>Přehled</span></div><div class="list">${monthRowHtml()}${badgesRowHtml()}${wrappedRowHtml()}${reportCardHtml()}</div>` : '';
   if (!p.length) return `<div class="empty"><span class="big">🎉</span><b>Všechno je vyrovnané</b>Nikdo nikomu nedluží ani kilometr.</div>${report}`;
@@ -894,6 +907,7 @@ function renderGroup() {
 
   return `
   ${share}
+  ${teamCardHtml()}
   ${plusCardHtml()}
 
   <div class="sec"><span>Skupina</span></div>
@@ -978,6 +992,7 @@ function render({ animate = false } = {}) {
   $('#fab').classList.toggle('hide', !ready || tab === 'group' || members().length < 2 || !members().some(m => m.car));
   updateLocShare(); // start/stop sending the driver's position
   if (sheetKind === 'loc') renderLocSheet();
+  if (sheetKind === 'event' && !tm?.busy) drawEvent(); // somebody else answered while the event is open
   hereCheck(); // the driver is waiting for me → ring
   afterRender(); // new badges, notifications for a group joined later
 }
@@ -1037,7 +1052,7 @@ function wheelCheck() {
   wheelArmed = false;
   if (!g || members().length < 2) return;
   const p = pickDriver();
-  if (p.tied.length && !wheelSeen(p)) openWheel(p);
+  if (p.tied.length && !wheelSeen(p) && !orgOf(g)) openWheel(p); // a club / company picks drivers per event, no daily draw
   else monthCheck(); // a month just ended: its summary, once per phone
 }
 
@@ -1456,10 +1471,11 @@ function saveRide() {
 
 /* ---------- Generic form sheets ---------- */
 function openSettingsSheet(first = false) {
-  const s = first ? { title: '', kind: KINDS[0] } : settings(), pf = first ? readProfile() : {};
+  const s = first ? { title: '', kind: KINDS[0], org: '' } : settings(), pf = first ? readProfile() : {};
   openSheetShell(`${sheetHead(first ? 'Nová skupina' : 'Upravit skupinu')}
     <label class="fld"><span>Název skupiny</span><input class="inp" id="fTitle" maxlength="60" placeholder="např. Florbal – čtvrtek" value="${esc(s.title)}" autofocus></label>
-    <label class="fld"><span>Typ</span><select class="inp" id="fKind">${KINDS.map(k => `<option ${k === s.kind ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
+    ${orgPickHtml(s.org || '')}
+    <label class="fld" id="fKindWrap"${s.org ? ' hidden' : ''}><span>Typ</span><select class="inp" id="fKind">${KINDS.map(k => `<option ${k === s.kind ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
     ${first && !pf.name ? `
       <label class="fld"><span>Tvoje jméno</span><input class="inp" id="fMe" maxlength="30" autocomplete="given-name" placeholder="např. Adam" value=""></label>
       <div class="sw-row"><div id="lblMeCar"><b>🚗 Mám auto</b><small>Můžu vozit ostatní</small></div>
@@ -1815,7 +1831,8 @@ const actions = {
     if (!title) return fieldError('fTitle', 'Zadej název skupiny.');
     if (!me) return fieldError('fMe', 'Zadej svoje jméno.');
     const myCar = asked ? checked('fMeCar') : pf.car !== false;
-    createGroup({ title, kind: val('fKind'), myName: me, myCar, profile: pf });
+    const org = orgPicked();
+    createGroup({ title, kind: org ? ORG[org].kind : val('fKind'), org, myName: me, myCar, profile: pf });
     saveProfile({ ...pf, name: me, car: myCar });
     closeSheet(); tab = 'group'; render({ animate: true });
     toast('✓ Skupina založena. Teď přidej ostatní.');
@@ -1823,7 +1840,8 @@ const actions = {
   'save-settings': () => {
     const title = val('fTitle').trim();
     if (!title) return fieldError('fTitle', 'Zadej název skupiny.');
-    put('settings', { ...settings(), title, kind: val('fKind') });
+    const org = orgPicked();
+    put('settings', { ...settings(), title, kind: org ? ORG[org].kind : val('fKind'), org });
     closeSheet(); render(); toast('✓ Uloženo');
   },
   'add-member': () => openMemberSheet(null),
@@ -2011,7 +2029,8 @@ const actions = {
     toast('🔒 Hotovo – skupina je šifrovaná. Pošli partě nový odkaz.');
   },
   ...mapActions,
-  ...funActions
+  ...funActions,
+  ...teamActions
 };
 
 function toggleAvail(id, fromHero) {

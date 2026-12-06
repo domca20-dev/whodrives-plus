@@ -915,8 +915,9 @@ function activeTrips() {
 }
 
 function tripBarsHtml() {
-  const me = meId();
-  return activeTrips().map(t => {
+  const me = meId(), org = orgOf();
+  // a club / company plans many cars per event: on top only the car I'm in (the event card lists them all)
+  return activeTrips().filter(t => !(org && me && t.planned && !t.riders.includes(me))).map(t => {
     const d = M(t.driver), pts = navTargets(t), next = pts[0];
     const pickLeft = t.leg < t.stops.length;
     const total = Math.round(t.km * (t.back ? 2 : 1));
