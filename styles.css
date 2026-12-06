@@ -1065,3 +1065,9 @@ a.btn { display: block; text-align: center; text-decoration: none; }
 .team-card { margin: 10px 0; border-color: var(--accent); }
 .ev-more { margin-top: 10px; }
 .nowrap { white-space: nowrap; }
+/* v3.10: roles */
+.tag.adm { background: var(--brand-soft); color: var(--brand); }
+.role-card { margin: 10px 0; }
+.att-b[disabled] { opacity: .35; cursor: default; }
+.att-b.on[disabled] { opacity: .8; }
+.row-btn[disabled] { cursor: default; opacity: 1; }

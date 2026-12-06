@@ -48,19 +48,27 @@ const rpcs = {
     if (!db.groups.has(h)) db.groups.set(h, { id: crypto.randomUUID(), docs: new Map(), plan_until: null, stripe_customer: null, stripe_sub: null });
     return true;
   },
-  wd_push({ p_secret, p_docs }) {
+  wd_set_admin({ p_secret, p_admin }) {
+    const g = groupOf(p_secret);
+    if (!SECRET_RE.test(p_admin || '')) throw new DbError('22023', 'bad_admin');
+    g.admin_hash ??= sha(p_admin);
+    return g.admin_hash === sha(p_admin);
+  },
+  wd_push({ p_secret, p_docs, p_admin = null }) {
     const g = groupOf(p_secret);
     if (!Array.isArray(p_docs) || p_docs.length > 100) throw new DbError('22023', 'bad_payload');
+    const isAdmin = !g.admin_hash || (SECRET_RE.test(p_admin || '') && g.admin_hash === sha(p_admin)), denied = [];
     for (const it of p_docs) {
       if (!KEY_RE.test(it.k || '')) throw new DbError('22023', 'bad_key');
+      if (!isAdmin && /^(settings$|e:)/.test(it.k)) { denied.push(it.k); continue; } // admin-only documents (supabase/roles.sql)
       g.docs.set(it.k, { k: it.k, d: it.del ? null : it.d, del: !!it.del, rev: ++db.rev });
     }
-    return { ok: true };
+    return { ok: true, denied };
   },
   wd_pull({ p_secret, p_since = 0 }) {
     const g = groupOf(p_secret);
     const rows = [...g.docs.values()].filter(d => d.rev > (p_since || 0)).sort((a, b) => a.rev - b.rev).slice(0, 1000);
-    return { docs: rows, rev: rows.length ? rows[rows.length - 1].rev : (p_since || 0), more: rows.length === 1000, plan_until: g.plan_until };
+    return { docs: rows, rev: rows.length ? rows[rows.length - 1].rev : (p_since || 0), more: rows.length === 1000, plan_until: g.plan_until, has_admin: !!g.admin_hash };
   },
   wd_billing_lookup({ p_secret }, service) {
     if (!service) throw new DbError('42501', 'permission denied', 401);

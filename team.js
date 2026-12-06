@@ -230,9 +230,11 @@ function teamHomeHtml() {
     ${need}
     ${list.length ? list.slice(0, 4).map(evCardHtml).join('') : `<div class="card ev-empty"><h4>${o.icon} Zatím nic v plánu</h4>
       <p>${orgOf() === 'firm'
-        ? 'Založ svoz: kam a v kolik mají lidi být. Každý potvrdí, jestli jede a jestli může vzít auto – appka pak vybere řidiče podle bilance a seřadí vyzvednutí.'
-        : 'Založ zápas nebo trénink: kde a v kolik je sraz. Hráči potvrdí účast a kdo může vzít auto – appka pak vybere řidiče podle bilance a rozdělí všechny do aut.'}</p></div>`}
-    <button class="btn outline block ev-add" data-act="ev-new" type="button">＋ ${o.evNew}</button>`;
+        ? (isAdmin() ? 'Založ svoz: kam a v kolik mají lidi být. Každý potvrdí, jestli jede a jestli může vzít auto – appka pak vybere řidiče podle bilance a seřadí vyzvednutí.'
+          : 'Až správce založí svoz, potvrdíš tady, jestli jedeš a jestli můžeš vzít auto.')
+        : (isAdmin() ? 'Založ zápas nebo trénink: kde a v kolik je sraz. Hráči potvrdí účast a kdo může vzít auto – appka pak vybere řidiče podle bilance a rozdělí všechny do aut.'
+          : 'Až správce založí zápas nebo trénink, potvrdíš tady, jestli jedeš a jestli můžeš vzít auto.')}</p></div>`}
+    ${isAdmin() ? `<button class="btn outline block ev-add" data-act="ev-new" type="button">＋ ${o.evNew}</button>` : ''}`;
 }
 
 /* ---------- Event sheet: attendance, cars, the split ---------- */
@@ -278,7 +280,7 @@ function evPlanHtml(ev) {
   const trips = evTrips(ev);
   if (!trips.length) return '';
   return `<div class="sec"><span>Rozdělení do aut</span><small>potvrzeno</small></div>
-    ${evStale(ev, trips) ? '<div class="preview warn">Docházka se od rozdělení změnila. Klepni dole na „Přepočítat auta“.</div>' : ''}
+    ${evStale(ev, trips) ? `<div class="preview warn">Docházka se od rozdělení změnila. ${isAdmin() ? 'Klepni dole na „Přepočítat auta“.' : 'Správce auta přepočítá.'}</div>` : ''}
     ${trips.map(t => evCarHtml(ev, { driver: t.driver, riders: t.riders, dep: t.dep, mins: t.mins, km: t.km, stops: t.stops, live: !t.planned })).join('')}
     ${ev.left.length ? `<div class="preview warn">Bez místa: ${esc(joinNames(ev.left.map(id => M(id).name)))}.</div>` : ''}
     <button class="btn outline block" data-act="ev-send" type="button">📣 Poslat všem časy (SMS / WhatsApp)</button>`;
@@ -286,29 +288,31 @@ function evPlanHtml(ev) {
 function eventSheetHtml() {
   const ev = evById(tm.id);
   if (!ev) return `${sheetHead('Akce')}<p class="hint">Tahle akce už neexistuje.</p>`;
-  const c = evCounts(ev), ms = members(), trips = evTrips(ev);
+  const c = evCounts(ev), ms = members(), trips = evTrips(ev), adm = isAdmin(), me = meId();
   const rank = m => ({ y: 0, '': 1, n: 2 }[c.att[m.id]?.s || '']);
   const rows = [...ms].sort((x, y) => rank(x) - rank(y) || x.order - y.order).map(m => {
     const a = c.att[m.id] || { s: '', car: true };
-    const car = m.car ? `<button class="att-b car${a.s === 'y' && a.car !== false ? ' on' : ''}" data-act="ev-car" data-ev="${ev.id}" data-id="${m.id}" aria-pressed="${a.car !== false}" aria-label="${esc(m.name)} může vzít auto" title="Může vzít auto" type="button"${a.s === 'y' ? '' : ' disabled'}>🚗</button>` : '<span class="att-b ghost" aria-hidden="true"></span>';
+    const lock = adm || m.id === me ? '' : ' disabled'; // a member answers only for themselves
+    const car = m.car ? `<button class="att-b car${a.s === 'y' && a.car !== false ? ' on' : ''}" data-act="ev-car" data-ev="${ev.id}" data-id="${m.id}" aria-pressed="${a.car !== false}" aria-label="${esc(m.name)} může vzít auto" title="Může vzít auto" type="button"${a.s === 'y' && !lock ? '' : ' disabled'}>🚗</button>` : '<span class="att-b ghost" aria-hidden="true"></span>';
     const sub = a.s === 'n' ? 'nejede' : `${m.car ? `auto · ${seatsOf(m.id)} míst` : 'bez auta'}${m.place ? '' : ' · <span class="neg">chybí adresa</span>'}`;
     return `<div class="row att-row${a.s === 'n' ? ' out' : ''}">${av(m)}
-      <div class="main"><b>${esc(m.name)}${youTag(m.id)}</b><small>${sub}</small></div>
+      <div class="main"><b>${esc(m.name)}${youTag(m.id)}${adminTag(m)}</b><small>${sub}</small></div>
       <div class="att-acts">${car}
-        <button class="att-b y${a.s === 'y' ? ' on' : ''}" data-act="ev-att" data-ev="${ev.id}" data-id="${m.id}" data-v="y" aria-pressed="${a.s === 'y'}" aria-label="${esc(m.name)} jede" type="button">✓</button>
-        <button class="att-b n${a.s === 'n' ? ' on' : ''}" data-act="ev-att" data-ev="${ev.id}" data-id="${m.id}" data-v="n" aria-pressed="${a.s === 'n'}" aria-label="${esc(m.name)} nejede" type="button">✕</button>
+        <button class="att-b y${a.s === 'y' ? ' on' : ''}" data-act="ev-att" data-ev="${ev.id}" data-id="${m.id}" data-v="y" aria-pressed="${a.s === 'y'}" aria-label="${esc(m.name)} jede" type="button"${lock}>✓</button>
+        <button class="att-b n${a.s === 'n' ? ' on' : ''}" data-act="ev-att" data-ev="${ev.id}" data-id="${m.id}" data-v="n" aria-pressed="${a.s === 'n'}" aria-label="${esc(m.name)} nejede" type="button"${lock}>✕</button>
       </div></div>`;
   }).join('');
   const can = c.yes.length >= 1 && mapsReady();
   return `${sheetHead(ev.title)}
-    <p class="hint lead">📅 ${esc(evWhen(ev))} · 📍 ${esc(ev.place.label)} <button class="link-btn" data-act="ev-edit" data-id="${ev.id}" type="button">Upravit</button></p>
+    <p class="hint lead">📅 ${esc(evWhen(ev))} · 📍 ${esc(ev.place.label)} ${adm ? `<button class="link-btn" data-act="ev-edit" data-id="${ev.id}" type="button">Upravit</button>` : ''}</p>
     ${evStatsHtml(c)}
     <div id="evPlan">${evPlanHtml(ev)}</div>
     <div class="sec"><span>Docházka</span><small>✓ jede · ✕ nejede · 🚗 může vzít auto</small></div>
+    ${adm ? '' : `<span class="hint">🔒 Odpovídáš za sebe. Ostatní a rozdělení do aut řeší správce${trips.length ? '' : ' – jakmile auta rozdělí, uvidíš tady, s kým jedeš'}.</span>`}
     <div class="list">${rows}</div>
     <div class="sheet-acts">
       <button class="btn soft" data-act="close-modal" type="button">Zavřít</button>
-      <button class="btn primary" data-act="ev-plan" type="button"${can && !tm.busy ? '' : ' disabled'}>🚗 ${trips.length || tm.plan ? 'Přepočítat auta' : 'Rozdělit do aut'}</button>
+      ${adm ? `<button class="btn primary" data-act="ev-plan" type="button"${can && !tm.busy ? '' : ' disabled'}>🚗 ${trips.length || tm.plan ? 'Přepočítat auta' : 'Rozdělit do aut'}</button>` : ''}
     </div>`;
 }
 function openEvent(id) {
@@ -384,12 +388,12 @@ function firmSettleHtml() {
       <div class="main"><b>${esc(p.m.name)}${youTag(p.id)}</b><small>${p.n} ${plural(p.n, 'jízda', 'jízdy', 'jízd')} · ${Math.round(p.km)} km</small><small class="nowrap">${p.m.iban ? `účet ${esc(ibanToLocal(p.m.iban))}` : '<span class="neg">chybí účet pro výplatu</span>'}</small></div>
       <div class="val pos">${kcFmt(p.kc)}<small>${num(f.rate, 2)} Kč/km</small></div></div>`).join('')}</div>`
       : `<div class="empty"><span class="big">🧾</span><b>V tomhle měsíci nic k proplacení</b>Náhrada vzniká z každé společné jízdy, kterou někdo odřídil.</div>`}
-    ${f.rows.length && !f.paid ? `<button class="btn primary block firm-pay" data-act="firm-paid" data-k="${f.key}" type="button">✓ Označit ${esc(f.label)} jako proplacený</button>` : ''}
+    ${f.rows.length && !f.paid && isAdmin() ? `<button class="btn primary block firm-pay" data-act="firm-paid" data-k="${f.key}" type="button">✓ Označit ${esc(f.label)} jako proplacený</button>` : ''}
     <div class="sec"><span>Nastavení náhrad</span></div>
     <div class="list">
-      <button class="row row-btn" data-act="firm-rate" type="button">
-        <span class="main"><b>💼 Sazba náhrady</b><small>Kolik firma platí řidiči za každý kilometr</small></span>
-        <span class="val">${num(f.rate, 2)} Kč/km</span>${icons.chev}
+      <button class="row row-btn" data-act="firm-rate" type="button"${isAdmin() ? '' : ' disabled'}>
+        <span class="main"><b>💼 Sazba náhrady</b><small>${isAdmin() ? 'Kolik firma platí řidiči za každý kilometr' : 'Nastavuje správce'}</small></span>
+        <span class="val">${num(f.rate, 2)} Kč/km</span>${isAdmin() ? icons.chev : ''}
       </button>
       <button class="row row-btn" data-act="firm-csv" type="button"${f.rows.length ? '' : ' disabled'}>
         <span class="main"><b>⬇️ Export pro účetní</b><small>Tabulka (CSV): lidé, kilometry, částky, účty a seznam jízd</small></span>${icons.chev}
@@ -418,6 +422,21 @@ function teamCardHtml() {
     <p>${o === 'firm'
       ? 'Svozy do práce: lidi potvrdí účast, appka vybere řidiče podle bilance a seřadí vyzvednutí. Kolegové si nic neplatí – ve Vyrovnání je přehled, kolik firma dluží řidičům.'
       : 'Zápasy a tréninky: hráči potvrdí účast a kdo může vzít auto, appka rozdělí celý tým do aut a každému řekne, v kolik ho kdo vyzvedne.'}</p></div>`;
+}
+/** Group tab: who runs the group. Only shared groups have roles; friends' groups get them only when somebody asks. */
+function roleCardHtml() {
+  const g = grp();
+  if (!g.secret || g.demo) return '';
+  const org = orgOf(g), names = members().filter(m => m.adm).map(m => m.name);
+  if (g.admin) return `<div class="card role-card"><h4>👑 Jsi správce</h4>
+    <p>Jen správci mění nastavení skupiny${org ? `, zakládají ${ORG[org].ev === 'svoz' ? 'svozy' : 'akce'}, rozdělují auta${org === 'firm' ? ' a označují náhrady jako proplacené' : ''}` : ' a členy'}. Ostatní potvrzují účast a upravují jen svoje údaje.</p>
+    ${canShareLinks() ? '<div class="acts"><button class="btn outline" data-act="role-invite" type="button">👑 Pozvat dalšího správce</button></div>' : ''}</div>`;
+  if (g.roles) return `<div class="card role-card"><h4>🔒 Skupinu řídí správce</h4>
+    <p>${names.length ? `Správce: <b>${esc(joinNames(names))}</b>. ` : ''}Ty potvrzuješ účast a upravuješ svoje údaje. Chceš taky spravovat? Požádej správce o odkaz pro správce.</p></div>`;
+  if (!org) return '';
+  return `<div class="card role-card"><h4>👑 Skupina zatím nemá správce</h4>
+    <p>Teď může kdokoli s pozvánkou měnit všechno. Správce si nastavení, ${org === 'firm' ? 'svozy a náhrady' : 'akce a rozdělení do aut'} zamkne pro sebe.</p>
+    <div class="acts"><button class="btn primary" data-act="role-claim" type="button">👑 Stát se správcem</button></div></div>`;
 }
 /** "Who is this for" in the new-group / edit-group sheet. */
 function orgPickHtml(cur) {
@@ -563,4 +582,16 @@ const teamActions = {
     toast('✓ Označeno jako proplacené.', { label: 'Vrátit', run: () => { put('settings', { ...settings(), paid: prev }); render(); } });
   },
   'firm-csv': () => firmCsv(),
+  'role-invite': () => {
+    const g = grp();
+    if (!g.admin) return;
+    if (!confirm('Kdo tenhle odkaz otevře, bude správce stejně jako ty. Pošli ho jen tomu, komu věříš – ne do společného chatu.')) return;
+    shareText({ title: 'Odkaz pro správce', text: `Odkaz pro správce skupiny „${settings().title}“ ve WhoDrives. Nepřeposílej ho dál.`, url: adminUrl(g) });
+  },
+  'role-claim': () => {
+    const g = grp();
+    if (g.admin || g.roles || !confirm('Stát se správcem? Ostatní pak už nezmění nastavení ani akce. Další správce přidáš odkazem pro správce.')) return;
+    g.admin = newSecret(); persist(); scheduleSync(50); render();
+    toast('👑 Nastavuji tě jako správce…');
+  },
 };

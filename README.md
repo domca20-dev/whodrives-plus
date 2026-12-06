@@ -109,4 +109,9 @@ Třetí rozhraní nad stejnými daty: skupina s `settings.org = 'club' | 'firm'`
   Výsledek jsou běžné naplánované jízdy (`t:`), takže navigace, upozornění i zápis do bilance fungují beze změny.
 - **Firma**: kolegové si nic neplatí; záložka Vyrovnání ukazuje náhrady řidičům (km × `settings.comp`), měsíce, export CSV.
 - Databáze: před nasazením spusť `supabase/team.sql` (wd_push přijme klíče `e:` a `a:`), jinak zápis skončí `bad_key`.
-- Zatím chybí: role (správce vs. člen), platba za tým, opakované akce, cesta zpět pro víc aut naráz.
+- **Role (3.10)**: skupina může mít klíč správce (`g.admin` v telefonech správců, na serveru jen hash). Server podle něj
+  odmítne od ostatních zápis `settings` a `e:` (vrátí je v `denied`, appka si načte původní stav). Cizí docházku a karty
+  členů hlídá jen appka (`allowed()` v app.js) – server členy nerozliší. Klub/firma dostane správce při založení,
+  další se přidá odkazem pro správce (`#g=…&a=…`), starší skupina přes „Stát se správcem“.
+  Před nasazením spusť `supabase/roles.sql` (mění signaturu wd_push, přidává wd_set_admin a has_admin ve wd_pull).
+- Zatím chybí: platba za tým, opakované akce, cesta zpět pro víc aut naráz, odebrání správce / výměna klíče.

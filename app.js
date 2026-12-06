@@ -148,7 +148,9 @@ function cleanDoc(key, d) {
       const name = str(d.name, 30);
       if (!name) return null;
       const iban = str(d.iban, 34).toUpperCase();
-      return withPhoto(withContact(withPlace({ name, color: /^#[0-9a-fA-F]{6}$/.test(d.color) ? d.color : '#475569', car: !!d.car, iban: ibanValid(iban) ? iban : '', order: n(d.order, 0, 1e13, 0), seats: Math.round(n(d.seats, 2, 9, 5)) }, d.place), d), d.photo);
+      const o = { name, color: /^#[0-9a-fA-F]{6}$/.test(d.color) ? d.color : '#475569', car: !!d.car, iban: ibanValid(iban) ? iban : '', order: n(d.order, 0, 1e13, 0), seats: Math.round(n(d.seats, 2, 9, 5)) };
+      if (d.adm) o.adm = true; // "správce" label only; what an admin may do is decided by the admin key (see Roles)
+      return withPhoto(withContact(withPlace(o, d.place), d), d.photo);
     }
     case 'pr': {
       const label = str(d.label, 40);
@@ -298,6 +300,28 @@ function fillMeFromProfile(g, pf = readProfile()) {
 }
 const youTag = id => (id && id === meId() ? ' <span class="tag you">ty</span>' : '');
 
+/* ---------- Roles: admin vs member ----------
+   A group can have an admin key (g.admin on the phones of admins; the server keeps its hash, supabase/roles.sql).
+   With it the server refuses changes to the group's settings and events from anybody else; the rest
+   (other people's cards and attendance) is guarded by the app only – the server can't tell members apart.
+   Groups without an admin key (g.roles falsy: local, demo, older ones) work as before: everyone may do everything. */
+const hasRoles = (g = grp()) => !!g && !!g.secret && !g.demo && (!!g.roles || !!g.admin);
+const isAdmin = (g = grp()) => !!g && (!hasRoles(g) || !!g.admin);
+const adminTag = m => (m.adm && hasRoles() ? ' <span class="tag adm">správce</span>' : '');
+const adminUrl = g => `${inviteUrl(g)}&a=${g.admin}`;
+const ADMIN_ACTS = new Set(['edit-settings', 'save-settings', 'edit-rates', 'save-rates', 'add-member', 'delete-member',
+  'add-preset', 'edit-preset', 'save-preset', 'delete-preset', 'convert-enc',
+  'ev-new', 'ev-edit', 'ev-save', 'ev-delete', 'ev-plan', 'ev-cars', 'ev-confirm', 'firm-rate', 'firm-rate-save', 'firm-paid']);
+const OWN_ACTS = new Set(['edit-member', 'ev-att', 'ev-car']); // fine for your own card / answer, admin-only for others
+/** May the person holding this phone run this action? */
+function allowed(act, t) {
+  if (isAdmin()) return true;
+  if (ADMIN_ACTS.has(act)) return false;
+  if (OWN_ACTS.has(act)) return t.dataset.id === meId();
+  if (act === 'save-member') return !!t.dataset.me || t.dataset.id === meId();
+  return true;
+}
+
 /* =====================================================================
    Domain logic
    ===================================================================== */
@@ -420,6 +444,7 @@ function createGroup({ title, kind, org = '', myName, myCar, profile = {} }) {
   const myId = rid();
   const { phone, email, iban, place, seats, photo } = profile; // remembered on this phone; new shared groups are encrypted
   g.docs['m:' + myId] = { d: cleanDoc('m:x', { name: myName, color: PALETTE[0], car: myCar, order: ord, phone, email, iban, place, seats, photo }), dirty: true };
+  if (org && g.secret) { g.admin = newSecret(); g.docs['m:' + myId].d.adm = true; } // whoever founds a club / company runs it
   store.current = g.id;
   setMe(myId, g);
   persist(); scheduleSync();
@@ -549,13 +574,27 @@ async function runSync() {
       await rpc('wd_create_group', { p_secret: keys.auth });
       g.created = true; persist();
     }
+    // admin key on this phone: register it (new group / "become the admin") or check it (joined by an admin link)
+    if (g.admin && !g.adminOk) {
+      if (await rpc('wd_set_admin', { p_secret: keys.auth, p_admin: g.admin })) { g.adminOk = true; g.roles = true; }
+      else { delete g.admin; toast('Tahle skupina už správce má – požádej ho o odkaz pro správce.'); }
+      const me = meId(g), m = me && g.docs['m:' + me]?.d;
+      if (m && !!m.adm !== !!g.admin) put('m:' + me, { ...m, adm: !!g.admin }, g);
+      persist(); changed = true;
+    }
     // push local changes
     const dirty = Object.entries(g.docs).filter(([, v]) => v.dirty);
     for (let i = 0; i < dirty.length; i += 100) {
       const chunk = dirty.slice(i, i + 100);
       const docs = await Promise.all(chunk.map(async ([k, v]) => ({ k, d: v.del ? null : await seal(keys, k, v.d), del: !!v.del })));
-      await rpc('wd_push', { p_secret: keys.auth, p_docs: docs });
-      chunk.forEach(([k, v]) => { if (g.docs[k] === v) v.dirty = false; });
+      const out = await rpc('wd_push', { p_secret: keys.auth, p_docs: docs, ...(g.admin ? { p_admin: g.admin } : {}) });
+      // admin-only documents the server refused: drop our version and load the group's again
+      const denied = new Set(Array.isArray(out?.denied) ? out.denied : []);
+      chunk.forEach(([k, v]) => {
+        if (g.docs[k] !== v) return;
+        if (denied.has(k)) { delete g.docs[k]; g.rev = 0; changed = true; } else v.dirty = false;
+      });
+      if (denied.size) toast('🔒 Tohle může měnit jen správce skupiny – změna se neuložila.');
       persist();
     }
     // pull everything newer than what we have
@@ -565,6 +604,7 @@ async function runSync() {
         const pu = res.plan_until ? Date.parse(res.plan_until) || 0 : 0;
         if (pu !== (g.planUntil || 0) || !knewPlan) { g.planUntil = pu; changed = true; }
       }
+      if ('has_admin' in res && !!res.has_admin !== !!g.roles) { g.roles = !!res.has_admin; changed = true; }
       for (const row of res.docs || []) {
         if (!validKey(row.k)) continue;
         const local = g.docs[row.k];
@@ -908,6 +948,7 @@ function renderGroup() {
   return `
   ${share}
   ${teamCardHtml()}
+  ${roleCardHtml()}
   ${plusCardHtml()}
 
   <div class="sec"><span>Skupina</span></div>
@@ -922,11 +963,11 @@ function renderGroup() {
     <button class="row row-btn" data-act="edit-member" data-id="${m.id}" type="button">
       ${av(m)}
       <span class="main">
-        <b>${esc(m.name)}${youTag(m.id)}</b>
+        <b>${esc(m.name)}${youTag(m.id)}${adminTag(m)}</b>
         <small>${m.car ? '🚗 Má auto' : '🎒 Bez auta'}${m.car ? (m.iban ? ' • účet vyplněný' : ' • <span class="neg">chybí účet pro QR</span>') : ''}${showAddr ? (m.place ? ' • 📍 adresa' : ' • bez adresy') : ''}${addrAllowed(g) && m.phone ? ' • 📞 telefon' : ''}</small>
       </span>${icons.chev}
     </button>`).join('')}
-    <button class="row row-btn add" data-act="add-member" type="button">＋ Přidat člena</button>
+    ${isAdmin() ? '<button class="row row-btn add" data-act="add-member" type="button">＋ Přidat člena</button>' : ''}
   </div>
 
   <div class="sec"><span>Oblíbené trasy</span><small>Rychlý výběr při zápisu</small></div>
@@ -934,7 +975,7 @@ function renderGroup() {
     <button class="row row-btn" data-act="edit-preset" data-id="${p.id}" type="button">
       <span class="main"><b>${p.route ? '⭐ ' : ''}${esc(p.label)}</b>${p.route ? `<small>${esc(routeLine(p))}${routeWhen(p.route) ? ' · ' + esc(routeWhen(p.route)) : ''}</small>` : showAddr ? `<small>${p.place ? '📍 ' + esc(p.place.label) : 'bez adresy cíle'}</small>` : ''}</span><span class="val">${p.km} km</span>${icons.chev}
     </button>`).join('')}
-    <button class="row row-btn add" data-act="add-preset" type="button">＋ Přidat trasu</button>
+    ${isAdmin() ? '<button class="row row-btn add" data-act="add-preset" type="button">＋ Přidat trasu</button>' : ''}
   </div>
 
   <div class="sec"><span>Pravidla férového počítání</span><small>Proti hádkám</small></div>
@@ -1837,6 +1878,7 @@ const actions = {
     closeSheet(); tab = 'group'; render({ animate: true });
     toast('✓ Skupina založena. Teď přidej ostatní.');
   },
+  'edit-settings': () => openSettingsSheet(),
   'save-settings': () => {
     const title = val('fTitle').trim();
     if (!title) return fieldError('fTitle', 'Zadej název skupiny.');
@@ -1856,7 +1898,7 @@ const actions = {
     const color = old?.color || PALETTE.find(c => !used.has(c)) || PALETTE[ms.length % PALETTE.length];
     const place = maps ? f.place : old?.place || null; // keep the stored address when the field wasn't shown
     const newId = id || rid();
-    const doc = { name: f.name, car: f.car, iban: f.iban, color, order: old ? old.order : Date.now(), place, seats: f.seats };
+    const doc = { name: f.name, car: f.car, iban: f.iban, color, order: old ? old.order : Date.now(), place, seats: f.seats, adm: old?.adm };
     if (priv) { if (f.phone) doc.phone = f.phone; if (f.email) doc.email = f.email; if (f.photo) doc.photo = f.photo; }
     else if (old?.photo) doc.photo = old.photo;
     put('m:' + newId, doc);
@@ -2058,7 +2100,7 @@ document.addEventListener('click', e => {
   if (t.id === 'fab') return openRideSheet(null);
 
   const a = t.dataset.act;
-  if (a && actions[a]) return actions[a](t);
+  if (a && actions[a]) return allowed(a, t) ? actions[a](t) : toast('🔒 Tohle může jen správce skupiny.');
 
   if (t.dataset.tp) return tripClick(t);
   const s = t.dataset.s;
@@ -2131,16 +2173,20 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', ev => {
    Start
    ===================================================================== */
 function handleJoinLink() {
-  const m = location.hash.match(/^#(join|g)=([A-Za-z0-9_-]+)$/);
+  const m = location.hash.match(/^#(join|g)=([A-Za-z0-9_-]+)(?:&a=([A-Za-z0-9_-]{32}))?$/);
   if (!m) return;
   history.replaceState(null, '', location.pathname + location.search); // don't keep the secret in the address bar
   const secret = m[2], enc = m[1] === 'g';
   if (!SECRET_RE.test(secret)) return toast('Odkaz na skupinu je poškozený.');
   if (!SYNC_ON) return toast('Sdílení skupin tady není zapnuté.');
   const existing = Object.values(store.groups).find(g => g.secret === secret);
-  if (existing) { store.current = existing.id; persist(); return; }
+  if (existing) {
+    if (m[3] && existing.admin !== m[3]) { existing.admin = m[3]; delete existing.adminOk; } // an admin link for a group already on this phone
+    store.current = existing.id; persist(); return;
+  }
   const g = newGroup();
   g.secret = secret; g.enc = enc; g.created = true; g.joining = true;
+  if (m[3]) g.admin = m[3];
   store.current = g.id;
   persist();
   tab = 'home';
