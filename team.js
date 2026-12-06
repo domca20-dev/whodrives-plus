@@ -45,12 +45,14 @@ function evCounts(ev) {
   const cars = yes.filter(m => m.car && att[m.id].car !== false);
   return { att, yes, no, wait: ms.length - yes.length - no.length, cars, seats: cars.reduce((s, m) => s + seatsOf(m.id), 0) };
 }
-/** Attendance changed after the cars were split: somebody is in no car, or sits in one and isn't coming. */
+/** Attendance changed after the cars were split: somebody is in no car, sits in one and isn't coming,
+ *  or a driver no longer takes their car. */
 function evStale(ev, trips = evTrips(ev)) {
   if (!trips.length) return false;
   const placed = new Set([...trips.flatMap(t => t.riders), ...ev.left]);
-  const { yes } = evCounts(ev);
-  return yes.some(m => !placed.has(m.id)) || trips.some(t => t.planned && t.riders.some(id => !yes.some(m => m.id === id)));
+  const { yes, att } = evCounts(ev);
+  return yes.some(m => !placed.has(m.id))
+    || trips.some(t => t.planned && (att[t.driver]?.car === false || t.riders.some(id => !yes.some(m => m.id === id))));
 }
 const evWhen = ev => `${dayWord(ev.at) || 'dnes '}v ${hm(ev.at)}`;
 
@@ -104,13 +106,40 @@ function teamSplit(ev, extra = 0) {
     pick.o.c.stops.splice(pick.o.pos, 0, pick.m);
     todo = todo.filter(m => m !== pick.m);
   }
-  for (let round = 0, better = true; better && round < 20; round++) {
-    better = false;
-    for (const a of cars) for (const m of [...a.stops]) for (const c of cars) {
-      if (c === a || free(c) <= 0 || !a.stops.includes(m)) continue;
-      const aStops = a.stops.filter(x => x !== m), ins = bestIns(c, m);
-      if (pathLen(a, aStops) + ins.cost < pathLen(a, a.stops) - 50) { a.stops = aStops; c.stops.splice(ins.pos, 0, m); better = true; }
+  // Improve: hand a run of 1–3 neighbouring pickups to another car, or swap two passengers between
+  // cars. The score is the total distance plus the longest round, so one driver doesn't spend an hour
+  // crossing town while another car goes empty: three pickups along one driver's way cost almost
+  // nothing in total km, so moving them one at a time never looks worth it – moving them together does.
+  const insAt = (c, stops, seg) => {
+    let best = null;
+    for (const g of seg.length > 1 ? [seg, [...seg].reverse()] : [seg]) for (let i = 0; i <= stops.length; i++) {
+      const s = [...stops]; s.splice(i, 0, ...g);
+      const l = pathLen(c, s);
+      if (!best || l < best.l) best = { s, l };
     }
+    return best.s;
+  };
+  const score = lens => lens.reduce((s, l) => s + l, 0) + Math.max(0, ...lens);
+  for (let round = 0, better = true; better && round < 40; round++) {
+    better = false;
+    const lens = cars.map(c => pathLen(c, c.stops)), cur = score(lens);
+    let best = null;
+    const tryIt = (ai, as, ci, cs) => {
+      const l = [...lens]; l[ai] = pathLen(cars[ai], as); l[ci] = pathLen(cars[ci], cs);
+      const s = score(l);
+      if (s < cur - 50 && (!best || s < best.s)) best = { s, ai, as, ci, cs };
+    };
+    cars.forEach((a, ai) => cars.forEach((c, ci) => {
+      if (ci === ai) return;
+      for (let i = 0; i < a.stops.length; i++) for (let n = 1; n <= 3 && i + n <= a.stops.length && n <= free(c); n++) {
+        const seg = a.stops.slice(i, i + n);
+        tryIt(ai, a.stops.filter(x => !seg.includes(x)), ci, insAt(c, c.stops, seg));
+      }
+      if (ai < ci) for (const m of a.stops) for (const n of c.stops) {
+        tryIt(ai, insAt(a, a.stops.filter(x => x !== m), [n]), ci, insAt(c, c.stops.filter(x => x !== n), [m]));
+      }
+    }));
+    if (best) { cars[best.ai].stops = best.as; cars[best.ci].stops = best.cs; better = true; }
   }
   // no address: can't be picked up at home, but still gets a seat (they agree where to get in)
   const noAddr = [];
@@ -118,9 +147,16 @@ function teamSplit(ev, extra = 0) {
     const c = cars.filter(x => free(x) > 0).sort((x, y) => free(y) - free(x))[0];
     if (c) { c.extra.push(m.id); noAddr.push(m.id); } else left.push(m.id);
   }
+  // The pickup that makes its driver go furthest out of the way (straight line, at least 3 km).
+  // We don't plan public transport: the app only points it out, the two of them agree on a spot.
+  let far = null;
+  for (const c of cars) for (const m of c.stops) {
+    const km = (pathLen(c, c.stops) - pathLen(c, c.stops.filter(x => x !== m))) / 1000;
+    if (km >= 3 && (!far || km > far.km)) far = { id: m.id, driver: c.driver, km };
+  }
   return {
     cars: cars.map(c => ({ driver: c.driver, riders: [c.driver, ...c.stops.map(m => m.id), ...c.extra] })),
-    left, noAddr,
+    left, noAddr, far,
     idle: pool.filter(m => !chosen.includes(m)).map(m => m.id), // offered a car, stays home this time
   };
 }
@@ -143,7 +179,7 @@ async function teamCompute() {
       const dep = Math.floor((ev.at - res.mins * 60e3 - EV_BUFFER * 60e3) / 300000) * 300000;
       cars.push({ ...c, res, dep });
     }
-    plan = { cars, left: sp.left, noAddr: sp.noAddr, idle: sp.idle };
+    plan = { cars, left: sp.left, noAddr: sp.noAddr, idle: sp.idle, far: sp.far };
   } catch (e) {
     err = e.message === 'no_cars' ? 'Nikdo z těch, kdo jedou, nenabízí auto (nebo nemá uloženou adresu). Zapni 🚗 aspoň u jednoho člověka.' : mapyErr(e);
   }
@@ -267,6 +303,11 @@ function evPlanHtml(ev) {
     const longest = Math.round(Math.max(...p.cars.map(c => c.res.mins)));
     return `<div class="sec"><span>Návrh rozdělení</span><small>${p.cars.length} ${plural(p.cars.length, 'auto', 'auta', 'aut')}</small></div>
       ${cars}
+      ${p.far ? (() => {
+        const m = M(p.far.id), d = M(p.far.driver).name, km = Math.round(p.far.km * 1.3); // road ≈ 1.3 × straight line
+        return `<div class="preview">🚇 Nejvíc objížďky: <b>${esc(m.name)}</b> (${esc(shortLabel(m.place?.label))}) – ${esc(d)} kvůli tomu najede zhruba ${km} km navíc. Pokud to oběma vyhovuje, může ${esc(m.name)} popojet MHD někam na trasu auta.
+          <span class="note">MHD appka nepočítá, místo si domluvte spolu. ${esc(m.name)} si ho pak nastaví jako adresu vyzvednutí ve svém profilu a auta přepočítej.</span></div>`;
+      })() : ''}
       ${p.left.length ? `<div class="preview warn">Nevejde se: ${esc(joinNames(p.left.map(id => M(id).name)))}. Chybí další auto.</div>` : ''}
       <div class="preview">⚖️ Řídí ti s nejnižší bilancí: <b>${esc(joinNames(why))}</b>.${p.idle.length ? ` Auto tentokrát nechá doma: ${esc(joinNames(p.idle.map(id => M(id).name)))}.` : ''}
         <span class="note">Nejdelší svoz trvá ${longest} min. Dohromady ${num(km, 1)} km${ev.back ? ', do bilance se započítá i cesta zpět (×2)' : ''}. Všichni budou na místě ${EV_BUFFER}–10 minut předem.</span></div>
